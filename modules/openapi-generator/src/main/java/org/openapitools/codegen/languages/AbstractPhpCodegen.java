@@ -24,6 +24,7 @@ import lombok.Setter;
 import org.apache.commons.io.FilenameUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.openapitools.codegen.*;
+import org.openapitools.codegen.model.EnumVarMap;
 import org.openapitools.codegen.model.ModelMap;
 import org.openapitools.codegen.model.ModelsMap;
 import org.openapitools.codegen.model.OperationMap;
@@ -38,6 +39,9 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static org.openapitools.codegen.CodegenConstants.*;
+import static org.openapitools.codegen.model.EnumVarMap.ENUM_DESCRIPTION;
+import static org.openapitools.codegen.model.EnumVarMap.ENUM_NAME;
 import static org.openapitools.codegen.utils.CamelizeOption.LOWERCASE_FIRST_LETTER;
 import static org.openapitools.codegen.utils.CamelizeOption.UPPERCASE_FIRST_CHAR;
 import static org.openapitools.codegen.utils.StringUtils.camelize;
@@ -61,6 +65,7 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
     @Setter protected String developerOrganizationUrl = "https://openapi-generator.tech";
     @Setter protected String srcBasePath = "lib";
     @Setter protected String testBasePath = "test";
+    @Setter protected String composerPackageName = null;
     protected String docsBasePath = "docs";
     protected String apiDirName = "Api";
     protected String modelDirName = "Model";
@@ -91,8 +96,78 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
                         "resourcePath", "httpBody", "queryParams", "headerParams",
                         "formParams", "_header_accept", "_tempBody",
 
-                        // PHP reserved words
-                        "__halt_compiler", "abstract", "and", "array", "as", "break", "callable", "case", "catch", "class", "clone", "const", "continue", "declare", "default", "die", "do", "echo", "else", "elseif", "empty", "enddeclare", "endfor", "endforeach", "endif", "endswitch", "endwhile", "eval", "exit", "extends", "final", "for", "foreach", "function", "global", "goto", "if", "implements", "include", "include_once", "instanceof", "insteadof", "interface", "isset", "list", "namespace", "new", "or", "print", "private", "protected", "public", "require", "require_once", "return", "static", "switch", "throw", "trait", "try", "unset", "use", "var", "while", "xor")
+                        // PHP reserved words, ref: https://www.php.net/manual/en/reserved.keywords.php
+                        "__halt_compiler",
+                        "abstract",
+                        "and",
+                        "array",
+                        "as",
+                        "break",
+                        "callable",
+                        "case",
+                        "catch",
+                        "class",
+                        "clone",
+                        "const",
+                        "continue",
+                        "declare",
+                        "default",
+                        "die",
+                        "do",
+                        "echo",
+                        "else",
+                        "elseif",
+                        "empty",
+                        "enddeclare",
+                        "endfor",
+                        "endforeach",
+                        "endif",
+                        "endswitch",
+                        "endwhile",
+                        "eval",
+                        "exit",
+                        "extends",
+                        "final",
+                        "finally",
+                        "fn",
+                        "for",
+                        "foreach",
+                        "function",
+                        "global",
+                        "goto",
+                        "if",
+                        "implements",
+                        "include",
+                        "include_once",
+                        "instanceof",
+                        "insteadof",
+                        "interface",
+                        "isset",
+                        "list",
+                        "match",
+                        "namespace",
+                        "new",
+                        "or",
+                        "print",
+                        "private",
+                        "protected",
+                        "public",
+                        "readonly",
+                        "require",
+                        "require_once",
+                        "return",
+                        "static",
+                        "switch",
+                        "throw",
+                        "trait",
+                        "try",
+                        "unset",
+                        "use",
+                        "var",
+                        "while",
+                        "xor",
+                        "yield"
+                )
         );
 
         // ref: http://php.net/manual/en/language.types.intro.php
@@ -258,6 +333,10 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
             this.setGitRepoId((String) additionalProperties.get(CodegenConstants.GIT_REPO_ID));
         }
 
+        if (additionalProperties.containsKey(CodegenConstants.COMPOSER_PACKAGE_NAME)) {
+            this.setComposerPackageName((String) additionalProperties.get(CodegenConstants.COMPOSER_PACKAGE_NAME));
+        }
+
         if (!this.getComposerPackageName().isEmpty()) {
             additionalProperties.put("composerPackageName", this.getComposerPackageName());
         }
@@ -351,11 +430,6 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
     @Override
     public String toModelDocFilename(String name) {
         return toModelName(name);
-    }
-
-    @Override
-    public String toApiDocFilename(String name) {
-        return toApiName(name);
     }
 
     @Override
@@ -525,6 +599,14 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
 
         name = toGenericName(name);
 
+        // camelize drops leading underscores (e.g. _3d_position => 3dPosition), which would leave a name
+        // starting with a number, so add the prefix here as toGenericName does for names starting with a number
+        if (StringUtils.isEmpty(modelNamePrefix) && name.matches("^_+\\d.*")) {
+            LOGGER.warn("{} (model name starts with number) cannot be used as model name. Renamed to {}", name,
+                    camelize("model_" + name));
+            name = "model_" + name.replaceFirst("^_+", ""); // e.g. _200Response => Model200Response (after camelize)
+        }
+
         // add prefix and/or suffix only if name does not start with \ (e.g. \DateTime)
         if (!name.matches("^\\\\.*")) {
             if (!StringUtils.isEmpty(modelNamePrefix)) {
@@ -539,6 +621,17 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
         // camelize the model name
         // phone_number => PhoneNumber
         String camelizedName = camelize(name);
+
+        // camelize drops every underscore, including the one the inline-model
+        // resolver puts in front of a digit-leading name ("_3d_position" ->
+        // "3dPosition"), which is not a valid PHP class name. Restore that guard
+        // rather than adding a "Model" prefix: toGenericName already maps
+        // "3d_position" to Model3dPosition, so a prefix would give two schemas
+        // the same class name.
+        if (camelizedName.matches("^\\d.*")) {
+            camelizedName = "_" + camelizedName;
+        }
+
         schemaKeyToModelNameCache.put(origName, camelizedName);
         return camelizedName;
     }
@@ -751,51 +844,10 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
     }
 
     @Override
-    protected void updateEnumVarsWithExtensions(List<Map<String, Object>> enumVars, Map<String, Object> vendorExtensions, String dataType) {
+    protected void updateEnumVarsWithExtensions(List<EnumVarMap> enumVars, Map<String, Object> vendorExtensions, String dataType) {
         if (vendorExtensions != null) {
-            if (vendorExtensions.containsKey("x-enum-varnames")) {
-                Object extensionValue = vendorExtensions.get("x-enum-varnames");
-                if (extensionValue instanceof List) {
-                    List<String> values = (List<String>) extensionValue;
-                    int size = Math.min(enumVars.size(), values.size());
-                    for (int i = 0; i < size; i++) {
-                        enumVars.get(i).put("name", toEnumVarName(values.get(i), dataType));
-                    }
-                } else if (extensionValue instanceof Map) {
-                    Map<String, String> valueMap = (Map<String, String>) extensionValue;
-                    for (Map<String, Object> enumVar : enumVars) {
-                        String enumValue = (String) enumVar.get("value");
-                        for (Map.Entry<String, String> entry : valueMap.entrySet()) {
-                            if (toEnumValue(entry.getKey(), dataType).equals(enumValue)) {
-                                enumVar.put("name", toEnumVarName(entry.getValue(), dataType));
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (vendorExtensions.containsKey("x-enum-descriptions")) {
-                Object extensionValue = vendorExtensions.get("x-enum-descriptions");
-                if (extensionValue instanceof List) {
-                    List<String> values = (List<String>) extensionValue;
-                    int size = Math.min(enumVars.size(), values.size());
-                    for (int i = 0; i < size; i++) {
-                        enumVars.get(i).put("enumDescription", values.get(i));
-                    }
-                } else if (extensionValue instanceof Map) {
-                    Map<String, String> valueMap = (Map<String, String>) extensionValue;
-                    for (Map<String, Object> enumVar : enumVars) {
-                        String enumValue = (String) enumVar.get("value");
-                        for (Map.Entry<String, String> entry : valueMap.entrySet()) {
-                            if (toEnumValue(entry.getKey(), dataType).equals(enumValue)) {
-                                enumVar.put("enumDescription", entry.getValue());
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
+            updateEnumVarsWithExtensions(enumVars, vendorExtensions, X_ENUM_VARNAMES, ENUM_NAME, dataType, this::toEnumVarName);
+            updateEnumVarsWithExtensions(enumVars, vendorExtensions, X_ENUM_DESCRIPTIONS, ENUM_DESCRIPTION, dataType);
         }
     }
 
@@ -1005,11 +1057,15 @@ public abstract class AbstractPhpCodegen extends DefaultCodegen implements Codeg
     }
 
     /**
-     * Get Composer package name based on GIT_USER_ID and GIT_REPO_ID.
+     * Get Composer package name. Returns the explicitly configured value if set, otherwise
+     * derives it from GIT_USER_ID and GIT_REPO_ID.
      *
      * @return package name or empty string on fail
      */
     public String getComposerPackageName() {
+        if (this.composerPackageName != null && !this.composerPackageName.isEmpty()) {
+            return this.composerPackageName;
+        }
         String packageName = this.getGitUserId() + "/" + this.getGitRepoId();
         if (
                 packageName.contentEquals("/")

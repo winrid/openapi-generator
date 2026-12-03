@@ -20,32 +20,59 @@ import {
 } from '../models/User';
 
 export interface CreateUserRequest {
+    /**
+     * Created user object
+     */
     user: User;
 }
 
 export interface CreateUsersWithArrayInputRequest {
+    /**
+     * List of user object
+     */
     user: Array<User>;
 }
 
 export interface CreateUsersWithListInputRequest {
+    /**
+     * List of user object
+     */
     user: Array<User>;
 }
 
 export interface DeleteUserRequest {
+    /**
+     * The name that needs to be deleted
+     */
     username: string;
 }
 
 export interface GetUserByNameRequest {
+    /**
+     * The name that needs to be fetched. Use user1 for testing.
+     */
     username: string;
 }
 
 export interface LoginUserRequest {
+    /**
+     * The user name for login
+     */
     username: string;
+    /**
+     * The password for login in clear text
+     */
     password: string;
 }
 
 export interface UpdateUserRequest {
+    /**
+     * name that need to be deleted
+     */
     username: string;
+    /**
+     * Updated user object
+     */
     user: User;
 }
 

@@ -15,41 +15,16 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "objectType")]
 pub enum TestsDiscriminatorDuplicateEnumsGet200Response {
     #[serde(rename="car")]
-    Vehicle {
-        #[serde(rename = "type")]
-        r#type: String,
-        #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(rename = "speed", skip_serializing_if = "Option::is_none")]
-        speed: Option<f64>,
-    },
+    Vehicle(Box<models::Vehicle>),
     #[serde(rename="student")]
-    PersonStudent {
-        #[serde(rename = "type")]
-        r#type: String,
-        #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(rename = "speed", skip_serializing_if = "Option::is_none")]
-        speed: Option<f64>,
-    },
+    PersonStudent(Box<models::Person>),
     #[serde(rename="teacher")]
-    PersonTeacher {
-        #[serde(rename = "type")]
-        r#type: String,
-        #[serde(rename = "name", skip_serializing_if = "Option::is_none")]
-        name: Option<String>,
-        #[serde(rename = "speed", skip_serializing_if = "Option::is_none")]
-        speed: Option<f64>,
-    },
+    PersonTeacher(Box<models::Person>),
 }
 
 impl Default for TestsDiscriminatorDuplicateEnumsGet200Response {
     fn default() -> Self {
-        Self::Vehicle {
-            r#type: Default::default(),
-            name: Default::default(),
-            speed: Default::default(),
-        }
+        Self::Vehicle(Default::default())
         
     }
 }

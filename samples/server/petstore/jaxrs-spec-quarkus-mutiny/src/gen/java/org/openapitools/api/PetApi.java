@@ -10,8 +10,6 @@ import javax.ws.rs.core.Response;
 
 
 
-
-
 import java.io.InputStream;
 import java.util.Map;
 import java.util.List;
@@ -64,7 +62,7 @@ import javax.validation.Valid;
     ), 
 })
 @Path("/pet")
-@javax.annotation.Generated(value = "org.openapitools.codegen.languages.JavaJAXRSSpecServerCodegen", comments = "Generator version: 7.23.0-SNAPSHOT")
+@javax.annotation.Generated(value = "org.openapitools.codegen.languages.JavaJAXRSSpecServerCodegen", comments = "Generator version: 7.28.0-SNAPSHOT")
 public class PetApi {
 
     @POST
@@ -82,9 +80,11 @@ public class PetApi {
                 
             })
         })
-    public Response addPet(@Valid @NotNull Pet pet) {
+    public Response addPet(@Valid @NotNull Pet pet
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @DELETE
     @Path("/{petId}")
@@ -101,9 +101,11 @@ public class PetApi {
                 
             })
         })
-    public Response deletePet(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Pet id to delete") Long petId) {
+    public Response deletePet(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Pet id to delete") Long petId
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @GET
     @Path("/findByStatus")
@@ -123,9 +125,11 @@ public class PetApi {
                 @org.eclipse.microprofile.openapi.annotations.media.Content(mediaType="application/json")
             })
         })
-    public Response findPetsByStatus(@Deprecated @QueryParam("status") @NotNull  @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Status values that need to be considered for filter")  List<String> status) {
+    public Response findPetsByStatus(@Deprecated @QueryParam("status") @NotNull  @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Status values that need to be considered for filter")  List<String> status
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @Deprecated
     @GET
@@ -146,9 +150,11 @@ public class PetApi {
                 @org.eclipse.microprofile.openapi.annotations.media.Content(mediaType="application/json")
             })
         })
-    public Response findPetsByTags(@QueryParam("tags") @NotNull  @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Tags to filter by")  Set<String> tags) {
+    public Response findPetsByTags(@QueryParam("tags") @NotNull  @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="Tags to filter by")  Set<String> tags
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @GET
     @Path("/{petId}")
@@ -172,9 +178,11 @@ public class PetApi {
                 @org.eclipse.microprofile.openapi.annotations.media.Content(mediaType="application/json")
             })
         })
-    public Response getPetById(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet to return") Long petId) {
+    public Response getPetById(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet to return") Long petId
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @PUT
     @Consumes({ "application/json", "application/xml" })
@@ -197,9 +205,11 @@ public class PetApi {
                 
             })
         })
-    public Response updatePet(@Valid @NotNull Pet pet) {
+    public Response updatePet(@Valid @NotNull Pet pet
+) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @POST
     @Path("/{petId}")
@@ -217,9 +227,13 @@ public class PetApi {
                 
             })
         })
-    public Response updatePetWithForm(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet that needs to be updated") Long petId,@FormParam(value = "name")  String name,@FormParam(value = "status")  String status) {
+    public Response updatePetWithForm(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet that needs to be updated") Long petId
+,
+@FormParam(value = "name")  String name,
+@FormParam(value = "status")  String status) {
         return Response.ok().entity("magic!").build();
     }
+
 
     @POST
     @Path("/{petId}/uploadImage")
@@ -235,7 +249,11 @@ public class PetApi {
                 @org.eclipse.microprofile.openapi.annotations.media.Content(mediaType="application/json", schema = @org.eclipse.microprofile.openapi.annotations.media.Schema(implementation = ModelApiResponse.class))
             })
         })
-    public Response uploadFile(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet to update") Long petId,@FormParam(value = "additionalMetadata")  String additionalMetadata,@FormParam(value = "file") InputStream _fileInputStream) {
+    public Response uploadFile(@PathParam("petId") @org.eclipse.microprofile.openapi.annotations.parameters.Parameter(description="ID of pet to update") Long petId
+,
+@FormParam(value = "additionalMetadata")  String additionalMetadata,
+@FormParam(value = "file") InputStream _fileInputStream) {
         return Response.ok().entity("magic!").build();
     }
+
 }

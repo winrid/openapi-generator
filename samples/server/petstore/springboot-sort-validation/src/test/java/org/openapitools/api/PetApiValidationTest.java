@@ -6,6 +6,7 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.web.servlet.MockMvc;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -104,6 +105,54 @@ class PetApiValidationTest {
                 .andExpect(status().isOk());
     }
 
+    // ── @ValidPageable — maxSize resolved from allOf $ref ────────────────────
+    // Endpoint: GET /pet/findWithSizeConstraintFromAllOfRef  maxSize = 75 (resolved from allOf)
+
+    @Test
+    void validPageable_allOfMaxSize_sizeBelowMaximumReturns200() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "50"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validPageable_allOfMaxSize_sizeAtMaximumReturns200() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "75"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validPageable_allOfMaxSize_sizeExceedsMaximumReturns400() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "76"))
+                .andExpect(status().isBadRequest());
+    }
+
+    // ── @ValidPageable — minSize resolved from allOf $ref ────────────────────
+    // Endpoint: GET /pet/findWithMinSizeConstraintFromAllOfRef  minSize = 5 (resolved from allOf)
+
+    @Test
+    void validPageable_allOfMinSize_sizeAboveMinimumReturns200() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "10"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validPageable_allOfMinSize_sizeAtMinimumReturns200() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "5"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validPageable_allOfMinSize_sizeBelowMinimumReturns400() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SIZE_CONSTRAINT_FROM_ALL_OF_REF)
+                        .param("size", "4"))
+                .andExpect(status().isBadRequest());
+    }
+
     // ── @ValidPageable — size and page constraints combined ───────────────────
     // Endpoint: GET /pet/findWithPageAndSizeConstraint  maxSize = 50, maxPage = 999
 
@@ -177,5 +226,71 @@ class PetApiValidationTest {
     void pageableDefaultAndSortDefaults_absentParamsResolveAllDefaults() throws Exception {
         mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_ALL_DEFAULTS))
                 .andExpect(status().isOk());
+    }
+
+    // ── @ValidSort minItems / maxItems ────────────────────────────────────────
+    // /pet/findWithArraySortBounds allows 1..2 sort orders; the scalar /pet/findByStatusWithSort allows 1
+
+    @Test
+    void validSortBounds_withinBoundsReturns200() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_ARRAY_SORT_BOUNDS)
+                        .param("sort", "id,asc")
+                        .param("sort", "name,desc"))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validSortBounds_tooManySortsReturns400() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_ARRAY_SORT_BOUNDS)
+                        .param("sort", "id,asc")
+                        .param("sort", "name,desc")
+                        .param("sort", "name,asc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResolvedException().getMessage())
+                        .contains("[expected 1..2 sort order(s), got 3]"));
+    }
+
+    @Test
+    void validSortBounds_absentSortIsValidEvenWithMinItems() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_ARRAY_SORT_BOUNDS))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validSortBounds_scalarSortAllowsOnlyOneSort() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SORT_ENUM)
+                        .param("sort", "id,asc"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SORT_ENUM)
+                        .param("sort", "id,asc")
+                        .param("sort", "name,desc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResolvedException().getMessage())
+                        .contains("[expected at most 1 sort order(s), got 2]"));
+    }
+
+    @Test
+    void validSortBounds_belowMinItemsReturns400() throws Exception {
+        // /pet/findWithMinSortBounds requires at least 2 sort orders, no maximum
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SORT_BOUNDS)
+                        .param("sort", "id,asc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResolvedException().getMessage())
+                        .contains("[expected at least 2 sort order(s), got 1]"));
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SORT_BOUNDS)
+                        .param("sort", "id,asc")
+                        .param("sort", "name,desc"))
+                .andExpect(status().isOk());
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_MIN_SORT_BOUNDS))
+                .andExpect(status().isOk());
+    }
+
+    @Test
+    void validSort_invalidPropertyIsEscapedInMessage() throws Exception {
+        mockMvc.perform(get(PetApi.PATH_FIND_PETS_WITH_SORT_ENUM)
+                        .param("sort", "{jakarta.validation.constraints.NotNull.message},asc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(result -> assertThat(result.getResolvedException().getMessage())
+                        .contains("[{jakarta.validation.constraints.NotNull.message}]"));
     }
 }

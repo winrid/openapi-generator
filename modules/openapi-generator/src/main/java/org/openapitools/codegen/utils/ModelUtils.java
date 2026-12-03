@@ -23,6 +23,7 @@ import io.swagger.v3.core.util.AnnotationsUtils;
 import io.swagger.v3.oas.models.OpenAPI;
 import io.swagger.v3.oas.models.Operation;
 import io.swagger.v3.oas.models.PathItem;
+import io.swagger.v3.oas.models.SpecVersion;
 import io.swagger.v3.oas.models.callbacks.Callback;
 import io.swagger.v3.oas.models.headers.Header;
 import io.swagger.v3.oas.models.media.*;
@@ -36,6 +37,8 @@ import io.swagger.v3.parser.util.RemoteUrl;
 import io.swagger.v3.parser.util.SchemaTypeUtil;
 import org.apache.commons.io.FileUtils;
 import org.apache.commons.lang3.StringUtils;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.openapitools.codegen.CodegenConfig;
 import org.openapitools.codegen.CodegenModel;
 import org.openapitools.codegen.IJsonSchemaValidationProperties;
@@ -44,8 +47,10 @@ import org.openapitools.codegen.model.ModelMap;
 import org.openapitools.codegen.model.ModelsMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.slf4j.helpers.MessageFormatter;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.net.URI;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
@@ -54,6 +59,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
 import java.util.Map.Entry;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import static org.openapitools.codegen.CodegenConstants.X_NULLABLE;
@@ -80,6 +86,10 @@ public class ModelUtils {
 
     private static final ObjectMapper JSON_MAPPER;
     private static final ObjectMapper YAML_MAPPER;
+
+    // allow more schema definitions to be the `null` type in 3.1 spec
+    // e.g. {type: object, nullable: true} which is any type that's nullable
+    public static boolean looseNullDefinitions = false;
 
     static {
         JSON_MAPPER = ObjectMapperFactory.createJson();
@@ -414,8 +424,19 @@ public class ModelUtils {
         return schema.getProperties() != null && !schema.getProperties().isEmpty();
     }
 
-    public static boolean hasEnum(Schema<?> schema) {
-        return schema.getEnum() != null && !schema.getEnum().isEmpty();
+    /**
+     * A looser version of {@link #isEnumSchema(Schema)} that returns true if the schema has an enum, even if the enum is empty.
+     * Generally one would only expect it to be empty when expressing "reject all", so consider using {@link #isEnumSchema(Schema)} instead.
+     *
+     * @param schema the schema
+     * @return whether the schema has an enum list (which can be empty)
+     */
+    public static boolean isEnum(Schema<?> schema) {
+        return schema.getEnum() != null;
+    }
+
+    public static boolean hasSingleEnum(Schema<?> schema) {
+        return isEnumSchema(schema) && schema.getEnum().size() == 1;
     }
 
     /**
@@ -581,7 +602,7 @@ public class ModelUtils {
 
         // additionalProperties explicitly set to false
         if ((schema.getAdditionalProperties() instanceof Boolean && Boolean.FALSE.equals(schema.getAdditionalProperties())) ||
-            (schema.getAdditionalProperties() instanceof Schema && Boolean.FALSE.equals(((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue()))
+                (schema.getAdditionalProperties() instanceof Schema && Boolean.FALSE.equals(((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue()))
         ) {
             return false;
         }
@@ -715,6 +736,18 @@ public class ModelUtils {
                         && SchemaTypeUtil.DATE_TIME_FORMAT.equals(schema.getFormat()));
     }
 
+    public static boolean isDateTimeLocalSchema(Schema schema) {
+        // format: date-time-local, see https://spec.openapis.org/registry/format/date-time-local.html
+        return (SchemaTypeUtil.STRING_TYPE.equals(getType(schema))
+                && "date-time-local".equals(schema.getFormat()));
+    }
+
+    public static boolean isTimeLocalSchema(Schema schema) {
+        // format: time-local, see https://spec.openapis.org/registry/format/time-local.html
+        return (SchemaTypeUtil.STRING_TYPE.equals(getType(schema))
+                && "time-local".equals(schema.getFormat()));
+    }
+
     public static boolean isPasswordSchema(Schema schema) {
         return (schema instanceof PasswordSchema) ||
                 // double
@@ -831,13 +864,252 @@ public class ModelUtils {
                 (null != schema.getProperties() && !schema.getProperties().isEmpty()) &&
                 // no additionalProperties is set
                 (schema.getAdditionalProperties() == null ||
-                // additionalProperties is boolean and set to false
-                (schema.getAdditionalProperties() instanceof Boolean && !(Boolean) schema.getAdditionalProperties()) ||
-                // additionalProperties is a schema with its boolean value set to false
-                (schema.getAdditionalProperties() instanceof Schema &&
-                        ((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue() != null &&
-                              !((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue())
+                        // additionalProperties is boolean and set to false
+                        (schema.getAdditionalProperties() instanceof Boolean && !(Boolean) schema.getAdditionalProperties()) ||
+                        // additionalProperties is a schema with its boolean value set to false
+                        (schema.getAdditionalProperties() instanceof Schema &&
+                                ((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue() != null &&
+                                !((Schema) schema.getAdditionalProperties()).getBooleanSchemaValue())
                 );
+    }
+
+    public static final class ResolvedMaxBound implements Comparable<ResolvedMaxBound> {
+
+        public final BigDecimal maxBound;
+        public final boolean exclusive;
+
+        private ResolvedMaxBound(BigDecimal maxBound, boolean exclusive) {
+            this.maxBound = maxBound;
+            this.exclusive = exclusive;
+        }
+
+        @Nullable
+        public static ResolvedMaxBound getSmallerMaxBound(@Nullable ResolvedMaxBound first, @Nullable ResolvedMaxBound second) {
+            if (first == null && second == null) {
+                return null;
+            }
+            if (first != null && second != null) {
+                boolean firstIsSmallerOrSame = first.compareTo(second) <= 0;
+                return firstIsSmallerOrSame ? first : second;
+            }
+            if (second == null) {
+                return first;
+            }
+            return second;
+        }
+
+        @Nullable
+        public static ResolvedMaxBound createResolvedMaxBound(@Nullable BigDecimal maxBound, boolean exclusive) {
+            return maxBound == null ? null : new ResolvedMaxBound(maxBound, exclusive);
+        }
+
+        @Override
+        public int compareTo(@NonNull ResolvedMaxBound o) {
+            // lower maximum is lower
+            int comparison = this.maxBound.compareTo(o.maxBound);
+            if (comparison == 0) {
+                // if they are identical, then the one with exclusive is lower maximum
+                return Boolean.compare(o.exclusive, this.exclusive);
+            }
+            return comparison;
+        }
+    }
+
+    public static final class ResolvedMinBound implements Comparable<ResolvedMinBound> {
+
+        public final BigDecimal minBound;
+        public final boolean exclusive;
+
+        private ResolvedMinBound(BigDecimal minBound, boolean exclusive) {
+            this.minBound = minBound;
+            this.exclusive = exclusive;
+        }
+
+        @Nullable
+        public static ResolvedMinBound getLargerMinBound(@Nullable ResolvedMinBound first, @Nullable ResolvedMinBound second) {
+            if (first == null && second == null) {
+                return null;
+            }
+            if (first != null && second != null) {
+                boolean firstIsLargerOrSame = first.compareTo(second) >= 0;
+                return firstIsLargerOrSame ? first : second;
+            }
+            if (second == null) {
+                return first;
+            }
+            return second;
+        }
+
+        @Nullable
+        public static ResolvedMinBound createResolvedMinBound(@Nullable BigDecimal minBound, boolean exclusive) {
+            return minBound == null ? null : new ResolvedMinBound(minBound, exclusive);
+        }
+
+        @Override
+        public int compareTo(@NonNull ResolvedMinBound o) {
+            //lower minimum is lower
+            int comparison = this.minBound.compareTo(o.minBound);
+            // if they are identical, then the one without exclusive is lower minimum
+            if (comparison == 0) {
+                return Boolean.compare(this.exclusive, o.exclusive);
+            }
+            return comparison;
+        }
+    }
+
+    /**
+     * Extracts the effective maximum bound from a single (non-allOf, already-dereferenced) schema,
+     * taking both OAS 3.0 boolean {@code exclusiveMaximum} and OAS 3.1 numeric
+     * {@code exclusiveMaximum} into account.
+     */
+    @Nullable
+    private static ResolvedMaxBound extractMaxBound(Schema<?> schema) {
+        return ResolvedMaxBound.getSmallerMaxBound(
+                // 3.0 - 3.1 maximum (with 3.0 possible exclusive)
+                ResolvedMaxBound.createResolvedMaxBound(schema.getMaximum(), Boolean.TRUE.equals(schema.getExclusiveMaximum())),
+                // 3.1 exclusive maximum
+                ResolvedMaxBound.createResolvedMaxBound(schema.getExclusiveMaximumValue(), true)
+        );
+    }
+
+    /**
+     * Extracts the effective minimum bound from a single (non-allOf, already-dereferenced) schema,
+     * taking both OAS 3.0 boolean {@code exclusiveMinimum} and OAS 3.1 numeric
+     * {@code exclusiveMinimum} into account.
+     */
+    @Nullable
+    private static ResolvedMinBound extractMinBound(Schema<?> schema) {
+        return ResolvedMinBound.getLargerMinBound(
+                // 3.0 - 3.1 minimum (with 3.0 possible exclusive)
+                ResolvedMinBound.createResolvedMinBound(schema.getMinimum(), Boolean.TRUE.equals(schema.getExclusiveMinimum())),
+                // 3.1 exclusive minimum
+                ResolvedMinBound.createResolvedMinBound(schema.getExclusiveMinimumValue(), true)
+        );
+    }
+
+    /**
+     * Returns the effective {@code maximum} for the given schema as a {@link ResolvedMaxBound},
+     * resolving through a top-level {@code $ref} and walking any {@code allOf} items.
+     * Per JSON Schema / OpenAPI {@code allOf} intersection semantics the most restrictive
+     * (smallest) value wins. When two bounds share the same value, the exclusive one wins.
+     * Both OAS 3.0 boolean {@code exclusiveMaximum} and OAS 3.1 numeric {@code exclusiveMaximum}
+     * are taken into account.
+     *
+     * @param openAPI the OpenAPI document used to resolve {@code $ref}s
+     * @param schema  the schema to inspect
+     * @return the effective maximum bound, or {@code null} if none is defined
+     */
+    @Nullable
+    public static ResolvedMaxBound resolveMaximumBound(OpenAPI openAPI, Schema<?> schema) {
+        schema = getReferencedSchema(openAPI, schema);
+        if (schema == null) return null;
+
+        ResolvedMaxBound result = extractMaxBound(schema);
+        return !hasAllOf(schema)
+                ? result
+                : schema.getAllOf().stream()
+                // recursive search for smallest max bound
+                  .map(allOfItem -> resolveMaximumBound(openAPI, allOfItem))
+                  .reduce(result, ResolvedMaxBound::getSmallerMaxBound);
+    }
+
+    /**
+     * Returns the effective {@code minimum} for the given schema as a {@link ResolvedMinBound},
+     * resolving through a top-level {@code $ref} and walking any {@code allOf} items.
+     * Per JSON Schema / OpenAPI {@code allOf} intersection semantics the most restrictive
+     * (largest) value wins. When two bounds share the same value, the exclusive one wins.
+     * Both OAS 3.0 boolean {@code exclusiveMinimum} and OAS 3.1 numeric {@code exclusiveMinimum}
+     * are taken into account.
+     *
+     * @param openAPI the OpenAPI document used to resolve {@code $ref}s
+     * @param schema  the schema to inspect
+     * @return the effective minimum bound, or {@code null} if none is defined
+     */
+    @Nullable
+    public static ResolvedMinBound resolveMinimumBound(OpenAPI openAPI, Schema<?> schema) {
+        schema = getReferencedSchema(openAPI, schema);
+        if (schema == null) return null;
+
+        ResolvedMinBound result = extractMinBound(schema);
+        return !hasAllOf(schema)
+                ? result
+                : schema.getAllOf().stream()
+                  // recursive search for largest min bound
+                  .map(allOfItem -> resolveMinimumBound(openAPI, allOfItem))
+                  .reduce(result, ResolvedMinBound::getLargerMinBound);
+    }
+
+    /**
+     * Like {@link #getReferencedSchema(OpenAPI, Schema)}, but follows a chain of {@code $ref}s
+     * (e.g. an alias schema that only references another schema) until a schema without
+     * {@code $ref} is reached. Cyclic chains stop at the last schema before the cycle.
+     *
+     * @param openAPI specification being checked
+     * @param schema  potentially containing a '$ref'
+     * @return the last schema reached; for an unresolvable {@code $ref} that is the {@code $ref}
+     *         schema itself. {@code null} only for {@code null} input
+     */
+    @Nullable
+    public static Schema<?> getReferencedSchemaChain(OpenAPI openAPI, Schema<?> schema) {
+        Set<String> visited = new HashSet<>();
+        while (schema != null && !StringUtils.isEmpty(schema.get$ref()) && visited.add(schema.get$ref())) {
+            Schema<?> next = getReferencedSchema(openAPI, schema);
+            if (next == schema) {
+                break;
+            }
+            schema = next;
+        }
+        return schema;
+    }
+
+    /**
+     * Returns the effective {@code minItems} for the given schema, resolving through a chain of
+     * {@code $ref}s and walking any {@code allOf} items. The most restrictive (largest) value wins.
+     *
+     * @param openAPI the OpenAPI document used to resolve {@code $ref}s
+     * @param schema  the schema to inspect
+     * @return the effective minimum item count, or {@code null} if none is defined
+     */
+    @Nullable
+    public static Integer resolveMinItems(OpenAPI openAPI, Schema<?> schema) {
+        return resolveItemsBound(openAPI, schema, Schema::getMinItems, true,
+                Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    /**
+     * Returns the effective {@code maxItems} for the given schema, resolving through a chain of
+     * {@code $ref}s and walking any {@code allOf} items. The most restrictive (smallest) value wins.
+     *
+     * @param openAPI the OpenAPI document used to resolve {@code $ref}s
+     * @param schema  the schema to inspect
+     * @return the effective maximum item count, or {@code null} if none is defined
+     */
+    @Nullable
+    public static Integer resolveMaxItems(OpenAPI openAPI, Schema<?> schema) {
+        return resolveItemsBound(openAPI, schema, Schema::getMaxItems, false,
+                Collections.newSetFromMap(new IdentityHashMap<>()));
+    }
+
+    @Nullable
+    private static Integer resolveItemsBound(OpenAPI openAPI, Schema<?> schema,
+                                             Function<Schema<?>, Integer> getter, boolean largestWins,
+                                             Set<Schema<?>> visited) {
+        schema = getReferencedSchemaChain(openAPI, schema);
+        // visited guards against cyclic allOf/$ref graphs
+        if (schema == null || !visited.add(schema)) {
+            return null;
+        }
+        Integer result = getter.apply(schema);
+        if (!hasAllOf(schema)) {
+            return result;
+        }
+        for (Schema<?> allOfItem : schema.getAllOf()) {
+            Integer nested = resolveItemsBound(openAPI, allOfItem, getter, largestWins, visited);
+            if (nested != null && (result == null || (largestWins ? nested > result : nested < result))) {
+                result = nested;
+            }
+        }
+        return result;
     }
 
     public static boolean hasValidation(Schema sc) {
@@ -910,7 +1182,20 @@ public class ModelUtils {
             if (schema.getAdditionalProperties() instanceof Boolean && (Boolean) schema.getAdditionalProperties()) {
                 return true;
             } else if (schema.getAdditionalProperties() instanceof JsonSchema) {
-                return true;
+                // a map of typed values, e.g. a model, a primitive, an array, or an enum, is not free-form.
+                // OAS 3.1 allows enum without type, and a null type is otherwise unconstrained.
+                Schema addlProps = getReferencedSchema(openAPI, (Schema) schema.getAdditionalProperties());
+                if (hasProperties(addlProps) || isComposedSchema(addlProps) || isEnumSchema(addlProps)) {
+                    return false;
+                }
+                // getType returns only the first OAS 3.1 type. A value union such as
+                // [object, string] is constrained, and member order must not change the result.
+                // This matches the schema-level types.size() > 1 check below.
+                if (addlProps.getTypes() != null && addlProps.getTypes().size() > 1) {
+                    return false;
+                }
+                String addlPropsType = getType(addlProps);
+                return addlPropsType == null || SchemaTypeUtil.OBJECT_TYPE.equals(addlPropsType);
             } else if (schema.getTypes() != null) {
                 if (schema.getTypes().size() == 1) { // types = [object]
                     return SchemaTypeUtil.OBJECT_TYPE.equals(schema.getTypes().iterator().next());
@@ -1109,6 +1394,39 @@ public class ModelUtils {
                 allSchemas.add(s);
             });
         });
+        return allSchemas;
+    }
+
+    /**
+     * Return the list of all schemas in the entire OpenAPI document, including inline schemas
+     * defined in path operations (request bodies, responses, parameters, headers, callbacks)
+     * and schemas under components/schemas. Results are deduplicated by identity.
+     * This is a superset of {@link #getAllSchemas(OpenAPI)}.
+     *
+     * @param openAPI specification
+     * @return schemas a deduplicated list of all schemas in the document
+     */
+    public static List<Schema> getAllSchemasInDocument(OpenAPI openAPI) {
+        List<Schema> allSchemas = new ArrayList<Schema>();
+        Set<Schema> seen = Collections.newSetFromMap(new IdentityHashMap<>());
+
+        // Visit schemas reachable from paths (inline + $ref targets)
+        visitOpenAPI(openAPI, (s, mimeType) -> {
+            if (seen.add(s)) {
+                allSchemas.add(s);
+            }
+        });
+
+        // Also visit components/schemas entries not reachable from any path
+        List<String> refSchemas = new ArrayList<String>();
+        getSchemas(openAPI).forEach((key, schema) -> {
+            visitSchema(openAPI, schema, null, refSchemas, (s, mimeType) -> {
+                if (seen.add(s)) {
+                    allSchemas.add(s);
+                }
+            });
+        });
+
         return allSchemas;
     }
 
@@ -1403,7 +1721,7 @@ public class ModelUtils {
             Schema ref = allSchemas.get(simpleRef);
             if (ref == null) {
                 if (!isRefToSchemaWithProperties(schema.get$ref())) {
-                    once(LOGGER).warn("{} is not defined", schema.get$ref());
+                    once(LOGGER).warn(MessageFormatter.format("{} is not defined", schema.get$ref()).getMessage());
                 }
                 return schema;
             } else if (isEnumSchema(ref)) {
@@ -1764,8 +2082,9 @@ public class ModelUtils {
      * returns false (because the nullable attribute is defined in the referenced schema).
      * <p>
      * The 'nullable' attribute was introduced in OAS 3.0.
-     * The 'nullable' attribute is deprecated in OAS 3.1. In a OAS 3.1 document, the preferred way
-     * to specify nullable properties is to use the 'null' type.
+     * The 'nullable' attribute was removed in OAS 3.1 and is not a valid keyword there; it is ignored,
+     * so this method returns false for it in a 3.1 document. In an OAS 3.1 document, the way to specify
+     * nullable properties is to use the 'null' type (e.g. type: ['string', 'null']).
      *
      * @param schema the OAS schema.
      * @return true if the schema is nullable.
@@ -1782,6 +2101,7 @@ public class ModelUtils {
         if (schema.getExtensions() != null && schema.getExtensions().get(X_NULLABLE) != null) {
             return Boolean.parseBoolean(schema.getExtensions().get(X_NULLABLE).toString());
         }
+
         // In OAS 3.1, the recommended way to define a nullable property or object is to use oneOf.
         if (isComposedSchema(schema)) {
             return isNullableComposedSchema(schema);
@@ -1992,21 +2312,35 @@ public class ModelUtils {
     private static void setNumericValidations(Schema schema, BigDecimal multipleOf, BigDecimal minimum, BigDecimal maximum, Boolean exclusiveMinimum, Boolean exclusiveMaximum, IJsonSchemaValidationProperties target) {
         if (multipleOf != null) target.setMultipleOf(multipleOf);
         if (minimum != null) {
-            if (isIntegerSchema(schema)) {
-                target.setMinimum(String.valueOf(minimum.toBigInteger()));
-            } else {
-                target.setMinimum(String.valueOf(minimum));
-            }
+            target.setMinimum(formatNumericBound(minimum, schema, true, Boolean.TRUE.equals(exclusiveMinimum)));
             if (exclusiveMinimum != null) target.setExclusiveMinimum(exclusiveMinimum);
         }
         if (maximum != null) {
-            if (isIntegerSchema(schema)) {
-                target.setMaximum(String.valueOf(maximum.toBigInteger()));
-            } else {
-                target.setMaximum(String.valueOf(maximum));
-            }
+            target.setMaximum(formatNumericBound(maximum, schema, false, Boolean.TRUE.equals(exclusiveMaximum)));
             if (exclusiveMaximum != null) target.setExclusiveMaximum(exclusiveMaximum);
         }
+    }
+
+    /**
+     * Formats a minimum or maximum for the given schema.
+     * <p>
+     * Integer schemas get an integer. A fractional bound is rounded into the allowed range (up for a minimum,
+     * down for a maximum, the other way round when the bound is exclusive), so the generated check accepts the
+     * same integers as the declared bound: e.g. {@code minimum: 1.5} becomes {@code 2} and
+     * {@code exclusiveMinimum: -1.5} becomes an exclusive {@code -2}. Other schemas get the declared value.
+     *
+     * @param bound     the declared minimum or maximum
+     * @param schema    the schema the bound applies to
+     * @param isMinimum true for a minimum, false for a maximum
+     * @param exclusive true if the bound is exclusive
+     * @return the bound as a string
+     */
+    public static String formatNumericBound(BigDecimal bound, Schema schema, boolean isMinimum, boolean exclusive) {
+        if (isIntegerSchema(schema)) {
+            RoundingMode roundingMode = isMinimum != exclusive ? RoundingMode.CEILING : RoundingMode.FLOOR;
+            return String.valueOf(bound.setScale(0, roundingMode).toBigInteger());
+        }
+        return String.valueOf(bound);
     }
 
     private static void logWarnMessagesForIneffectiveValidations(Set<String> setValidations, Schema schema, Set<String> effectiveValidations) {
@@ -2124,6 +2458,21 @@ public class ModelUtils {
     }
 
     /**
+     * Returns true if the model contains allOf and may or may not have
+     * properties/oneOf/anyOf defined.
+     *
+     * @param model the model
+     * @return true if allOf is not empty
+     */
+    public static boolean hasAllOf(CodegenModel model) {
+        if (model != null && model.allOf != null && !model.allOf.isEmpty()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
      * Returns true if the schema contains allOf and properties,
      * and no oneOf/anyOf defined.
      *
@@ -2162,10 +2511,25 @@ public class ModelUtils {
      * properties/allOf/anyOf defined.
      *
      * @param schema the schema
-     * @return true if allOf is not empty
+     * @return true if oneOf is not empty
      */
     public static boolean hasOneOf(Schema schema) {
         if (schema != null && schema.getOneOf() != null && !schema.getOneOf().isEmpty()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true if the model contains oneOf and may or may not have
+     * properties/allOf/anyOf defined.
+     *
+     * @param model the model
+     * @return true if oneOf is not empty
+     */
+    public static boolean hasOneOf(CodegenModel model) {
+        if (model != null && model.oneOf != null && !model.oneOf.isEmpty()) {
             return true;
         }
 
@@ -2209,6 +2573,31 @@ public class ModelUtils {
     }
 
     /**
+     * Returns true if the model contains anyOf and may or may not have
+     * properties/allOf/oneOf defined.
+     *
+     * @param model the model
+     * @return true if anyOf is not empty
+     */
+    public static boolean hasAnyOf(CodegenModel model) {
+        if (model != null && model.anyOf != null && !model.anyOf.isEmpty()) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Returns true if the schema contains a $ref
+     *
+     * @param schema the schema
+     * @return true if $ref is set
+     */
+    public static boolean hasRef(Schema schema) {
+        return schema != null && schema.get$ref() != null;
+    }
+
+    /**
      * Returns schema type.
      * For 3.1 spec, return the first one.
      *
@@ -2232,11 +2621,28 @@ public class ModelUtils {
     }
 
     /**
-     * Set schema type.
-     * For 3.1 spec, set as types, for 3.0, type
+     * Returns schema types.
      *
      * @param schema the schema
-     * @return schema type
+     * @return schema types
+     */
+    public static Set<String> getTypes(Schema<?> schema) {
+        Set<String> types = new HashSet<>();
+        if (schema.getType() != null) {
+            types.add(schema.getType());
+        }
+        if (schema.getTypes() != null) {
+            types.addAll(schema.getTypes());
+        }
+        return types;
+    }
+
+    /**
+     * Sets the schema type.
+     * For the 3.1 spec, sets {@code types}; for 3.0, sets {@code type}.
+     *
+     * @param schema the schema
+     * @param type the type to set
      */
     public static void setType(Schema schema, String type) {
         if (schema instanceof JsonSchema) {
@@ -2287,9 +2693,24 @@ public class ModelUtils {
         return false;
     }
 
+    /**
+     * Creates a deep copy of a schema.
+     *
+     * @param schema    schema to clone
+     * @param openapi31 true when cloning an OpenAPI 3.1 schema
+     * @return a deep copy of the schema
+     */
     public static Schema cloneSchema(Schema schema, boolean openapi31) {
         if (openapi31) {
-            return AnnotationsUtils.clone(schema, openapi31);
+            Schema result = AnnotationsUtils.clone(schema, openapi31);
+            // `nullable` is not a valid OAS 3.1 keyword, so the 3.1 serializer used by
+            // AnnotationsUtils.clone silently drops it -- at every level of the schema, not just
+            // the root. OpenAPINormalizer rewrites an OAS 3.1 `type: [<type>, "null"]` declaration
+            // into `nullable: true` plus a plain type, so dropping it here would turn cloned
+            // schemas (e.g. properties merged into a model from an `allOf` parent) and every
+            // schema nested inside them into non-nullable ones. Carry it over explicitly.
+            restoreNullable(schema, result);
+            return result;
         } else {
             // AnnotationsUtils.clone doesn't support custom schema types for OpenAPI < 3.1
             String schemaType = schema.getType();
@@ -2304,10 +2725,64 @@ public class ModelUtils {
     }
 
     /**
+     * Copies the `nullable` flag from {@code original} onto {@code cloned}, recursing through
+     * every nested schema (properties, array items, additionalProperties, composed sub-schemas
+     * and `not`). Used to repair an OpenAPI 3.1 clone, whose serializer drops the flag because
+     * `nullable` is not a valid OAS 3.1 keyword.
+     * <p>
+     * The two schemas are walked in parallel, so this relies on {@code cloned} having the same
+     * shape as {@code original} -- which holds because it is a faithful deep copy in every other
+     * respect. Nested lists are matched positionally and defensively bounded by the shorter of
+     * the two.
+     *
+     * @param original the schema that was cloned
+     * @param cloned   the clone to repair
+     */
+    private static void restoreNullable(Schema original, Schema cloned) {
+        if (original == null || cloned == null) {
+            return;
+        }
+
+        if (original.getNullable() != null) {
+            cloned.setNullable(original.getNullable());
+        }
+
+        restoreNullableInMap(original.getProperties(), cloned.getProperties());
+        restoreNullable(original.getItems(), cloned.getItems());
+        restoreNullable(original.getNot(), cloned.getNot());
+
+        if (original.getAdditionalProperties() instanceof Schema
+                && cloned.getAdditionalProperties() instanceof Schema) {
+            restoreNullable((Schema) original.getAdditionalProperties(),
+                    (Schema) cloned.getAdditionalProperties());
+        }
+
+        restoreNullableInList(original.getAllOf(), cloned.getAllOf());
+        restoreNullableInList(original.getOneOf(), cloned.getOneOf());
+        restoreNullableInList(original.getAnyOf(), cloned.getAnyOf());
+    }
+
+    private static void restoreNullableInMap(Map<String, Schema> original, Map<String, Schema> cloned) {
+        if (original == null || cloned == null) {
+            return;
+        }
+        original.forEach((name, originalValue) -> restoreNullable(originalValue, cloned.get(name)));
+    }
+
+    private static void restoreNullableInList(List<Schema> original, List<Schema> cloned) {
+        if (original == null || cloned == null) {
+            return;
+        }
+        for (int i = 0; i < Math.min(original.size(), cloned.size()); i++) {
+            restoreNullable(original.get(i), cloned.get(i));
+        }
+    }
+
+    /**
      * Simplifies the schema by removing the oneOfAnyOf if the oneOfAnyOf only contains a single non-null sub-schema
      *
-     * @param openAPI OpenAPI
-     * @param schema Schema
+     * @param openAPI    OpenAPI
+     * @param schema     Schema
      * @param subSchemas The oneOf or AnyOf schemas
      * @return The simplified schema
      */
@@ -2319,6 +2794,12 @@ public class ModelUtils {
         // if only one element left, simplify to just the element (schema)
         if (subSchemas.size() == 1) {
             Schema<?> subSchema = subSchemas.get(0);
+            // The parser may reuse a $ref schema instance in multiple locations. Clone the
+            // remaining $ref before applying parent metadata so those locations stay isolated.
+            if (subSchema.get$ref() != null) {
+                subSchema = cloneSchema(subSchema,
+                        openAPI != null && SpecVersion.V31.equals(openAPI.getSpecVersion()));
+            }
             // Preserve parent-level docs when nullable anyOf/oneOf collapses to a single child schema.
             if (subSchema.getDescription() == null && schema.getDescription() != null) {
                 subSchema.setDescription(schema.getDescription());
@@ -2373,17 +2854,30 @@ public class ModelUtils {
         schema = ModelUtils.getReferencedSchema(openAPI, schema);
 
         // allOf/anyOf/oneOf
-        if (ModelUtils.hasAllOf(schema) || ModelUtils.hasOneOf(schema) || ModelUtils.hasAnyOf(schema)) {
+        if (hasAllOf(schema) || hasOneOf(schema) || hasAnyOf(schema)) {
             return false;
         }
 
-        // schema with properties
-        if (schema.getProperties() != null) {
+        // schema with properties or additional properties
+        if (schema.getProperties() != null ||
+                (schema.getAdditionalProperties() != null && !Boolean.FALSE.equals(schema.getBooleanSchemaValue()))) {
             return false;
+        }
+
+        // OpenAPI 3.0.x: nullable object with no properties or constraints expresses nullability, which
+        // is any type that's nullable, i.e. {type: object, nullable: true}
+        // given that the normalizer rule `LOOSE_NULL_DEFINITIONS` is enabled
+        if (looseNullDefinitions &&
+                !(schema instanceof JsonSchema) // 3.0.x only
+                && "object".equals(schema.getType())
+                && Boolean.TRUE.equals(schema.getNullable())
+                && schema.get$ref() == null
+                && schema.getAdditionalProperties() == null) {
+            return true;
         }
 
         // convert referenced enum of null only to `nullable:true`
-        if (schema.getEnum() != null && schema.getEnum().size() == 1) {
+        if (hasSingleEnum(schema)) {
             if ("null".equals(String.valueOf(schema.getEnum().get(0)))) {
                 return true;
             }
@@ -2437,8 +2931,18 @@ public class ModelUtils {
         // dereference the schema
         schema = ModelUtils.getReferencedSchema(openAPI, schema);
 
-        if (schema.getTypes() == null && hasValidation(schema)) {
+        if (schema.getTypes() == null && schema.getType() == null && hasValidation(schema)
+                && (schema.getProperties() == null || schema.getProperties().isEmpty())) {
             // just validation without type
+            //
+            // A schema that carries properties is a model, even when it omits `type: object` --
+            // which is very common in 3.0 specs, e.g. `minProperties: 2` next to `properties: {...}`.
+            // Checking `getTypes() == null && hasValidation(schema)` alone classified those as
+            // unsupported, and as an allOf member their properties were then dropped from the
+            // composed model without any warning.
+            //
+            // getTypes() is only populated for 3.1, so getType() has to be checked as well for the
+            // 3.0 case to be recognised.
             return true;
         } else if (schema.getIf() != null && schema.getThen() != null) {
             // if, then in 3.1 spec
@@ -2451,8 +2955,8 @@ public class ModelUtils {
     /**
      * Copy meta data (e.g. description, default, examples, etc) from one schema to another.
      *
-     * @param from  From schema
-     * @param to    To schema
+     * @param from From schema
+     * @param to   To schema
      */
     public static void copyMetadata(Schema from, Schema to) {
         if (from.getDescription() != null) {
@@ -2471,7 +2975,7 @@ public class ModelUtils {
             to.setExample(from.getExample());
         }
         if (from.getExamples() != null) {
-            to.setExample(from.getExamples());
+            to.setExamples(from.getExamples());
         }
         if (from.getReadOnly() != null) {
             to.setReadOnly(from.getReadOnly());
@@ -2532,8 +3036,9 @@ public class ModelUtils {
 
     /**
      * Returns true if the OpenAPI specification contains any schemas which are enums.
-     * @param openAPI   OpenAPI specification
-     * @return          true if the OpenAPI specification contains any schemas which are enums.
+     *
+     * @param openAPI OpenAPI specification
+     * @return true if the OpenAPI specification contains any schemas which are enums.
      */
     public static boolean containsEnums(OpenAPI openAPI) {
         Map<String, Schema> schemaMap = getSchemas(openAPI);
@@ -2542,6 +3047,19 @@ public class ModelUtils {
         }
 
         return schemaMap.values().stream().anyMatch(ModelUtils::isEnumSchema);
+    }
+
+    /**
+     * Whether all branches in the oneOf contains a {@code const}. Returns false for OAS 3.0 since that does not support
+     * {@code const}.
+     * @param schema The Schema
+     * @return true if all {@code oneOf} branches contains a {@code const}.
+     */
+    public static boolean isOneOfOfConsts(Schema<?> schema) {
+        if (hasOneOf(schema) && !schema.getSpecVersion().equals(SpecVersion.V30)) {
+            return schema.getOneOf().stream().allMatch(oneOf -> oneOf.getConst() != null);
+        }
+        return false;
     }
 
     @FunctionalInterface

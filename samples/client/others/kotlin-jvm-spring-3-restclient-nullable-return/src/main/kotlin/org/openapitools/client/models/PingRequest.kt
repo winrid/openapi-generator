@@ -28,14 +28,13 @@ import com.fasterxml.jackson.annotation.JsonEnumDefaultValue
 import com.fasterxml.jackson.annotation.JsonProperty
 
 /**
- * 
- *
- * @param msg 
+ * @param msg
  */
 
 
 data class PingRequest (
 
+    @param:JsonProperty("msg")
     @get:JsonProperty("msg")
     val msg: kotlin.String? = null
 

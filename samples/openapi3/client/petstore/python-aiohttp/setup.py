@@ -20,10 +20,10 @@ from setuptools import setup, find_packages  # noqa: H301
 # http://pypi.python.org/pypi/setuptools
 NAME = "petstore-api"
 VERSION = "1.0.0"
-PYTHON_REQUIRES = ">= 3.10"
+PYTHON_REQUIRES = ">= 3.11"
 REQUIRES = [
     "python-dateutil >= 2.8.2",
-    "aiohttp >= 3.8.4",
+    "aiohttp >= 3.14.1",
     "aiohttp-retry >= 2.8.3",
     "pem >= 19.3.0",
     "pycryptodome >= 3.9.0",

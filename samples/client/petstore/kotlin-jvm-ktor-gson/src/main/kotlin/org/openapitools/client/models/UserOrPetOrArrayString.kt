@@ -33,29 +33,35 @@ import com.google.gson.annotations.SerializedName
 /**
  * A schema that can be either a User, a Pet, or an array of strings
  *
- * @param id 
- * @param username 
- * @param firstName 
- * @param lastName 
- * @param email 
- * @param password 
- * @param phone 
+ * @param username
+ * @param name
+ * @param photoUrls
+ * @param id
+ * @param firstName
+ * @param lastName
+ * @param email
+ * @param password
+ * @param phone
  * @param userStatus User Status
- * @param category 
- * @param name 
- * @param photoUrls 
- * @param tags 
+ * @param category
+ * @param tags
  * @param status pet status in the store
  */
 
 
 data class UserOrPetOrArrayString (
 
+    @SerializedName("username")
+    val username: kotlin.String,
+
+    @SerializedName("name")
+    val name: kotlin.String,
+
+    @SerializedName("photoUrls")
+    val photoUrls: kotlin.collections.List<kotlin.String>,
+
     @SerializedName("id")
     val id: kotlin.Long? = null,
-
-    @SerializedName("username")
-    val username: kotlin.String? = null,
 
     @SerializedName("firstName")
     val firstName: kotlin.String? = null,
@@ -78,12 +84,6 @@ data class UserOrPetOrArrayString (
 
     @SerializedName("category")
     val category: Category? = null,
-
-    @SerializedName("name")
-    val name: kotlin.String? = null,
-
-    @SerializedName("photoUrls")
-    val photoUrls: kotlin.collections.List<kotlin.String>? = null,
 
     @SerializedName("tags")
     val tags: kotlin.collections.List<Tag>? = null,

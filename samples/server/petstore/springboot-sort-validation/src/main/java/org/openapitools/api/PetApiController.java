@@ -54,6 +54,21 @@ public class PetApiController implements PetApi {
     }
 
     @Override
+    public ResponseEntity<List<Pet>> findPetsWithArraySortBounds(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
+
+    @Override
+    public ResponseEntity<List<Pet>> findPetsWithRefSortBounds(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
+
+    @Override
+    public ResponseEntity<List<Pet>> findPetsWithMinSortBounds(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
+
+    @Override
     public ResponseEntity<List<Pet>> findPetsWithExternalParamRefArraySort(Pageable pageable) {
         return ResponseEntity.ok(Collections.emptyList());
     }
@@ -79,6 +94,21 @@ public class PetApiController implements PetApi {
     }
 
     // ── @ValidPageable only ───────────────────────────────────────────────────
+
+    @Override
+    public ResponseEntity<List<Pet>> findPetsWithSizeConstraintFromAllOfRef(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
+
+    @Override
+    public ResponseEntity<List<Pet>> findPetsWithMinSizeConstraintFromAllOfRef(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
+
+    @Override
+    public ResponseEntity<List<Pet>> findPetsWithDefaultFromAllOfRef(Pageable pageable) {
+        return ResponseEntity.ok(Collections.emptyList());
+    }
 
     @Override
     public ResponseEntity<List<Pet>> findPetsWithSizeConstraint(Pageable pageable) {

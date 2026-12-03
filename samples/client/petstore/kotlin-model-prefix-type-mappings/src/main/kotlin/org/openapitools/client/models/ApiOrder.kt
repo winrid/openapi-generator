@@ -38,12 +38,12 @@ import com.google.gson.annotations.SerializedName
 /**
  * An order for a pets from the pet store
  *
- * @param id 
- * @param petId 
- * @param quantity 
- * @param shipDate 
+ * @param id
+ * @param petId
+ * @param quantity
+ * @param shipDate
  * @param status Order Status
- * @param complete 
+ * @param complete
  */
 
 
@@ -76,8 +76,17 @@ data class ApiOrder (
      * Values: PLACED,APPROVED,DELIVERED
      */
     enum class Status(val value: kotlin.String) {
+        /**
+        * An order is placed but not yet approved.
+        */
         @SerializedName(value = "placed") PLACED("placed"),
+        /**
+        * An order is approved and delivery is in progress.
+        */
         @SerializedName(value = "approved") APPROVED("approved"),
+        /**
+        * An order is delivered and finalized.
+        */
         @SerializedName(value = "delivered") DELIVERED("delivered");
     }
 
