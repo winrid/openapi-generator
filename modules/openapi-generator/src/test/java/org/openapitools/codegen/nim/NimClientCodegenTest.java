@@ -1,10 +1,23 @@
 package org.openapitools.codegen.nim;
 
+import io.swagger.v3.oas.models.Components;
+import io.swagger.v3.oas.models.OpenAPI;
+import io.swagger.v3.oas.models.media.ArraySchema;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.media.ObjectSchema;
+import io.swagger.v3.oas.models.media.Schema;
 import org.openapitools.codegen.*;
 import org.openapitools.codegen.languages.NimClientCodegen;
+import org.openapitools.codegen.model.ModelMap;
+import org.openapitools.codegen.model.ModelsMap;
 import org.testng.Assert;
 import org.testng.annotations.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 public class NimClientCodegenTest {
 
@@ -154,5 +167,33 @@ public class NimClientCodegenTest {
         String importPath = codegen.toModelImport("GetComments200response");
         Assert.assertEquals(filename, importPath,
             "Filename and import should match after normalization");
+    }
+
+    @Test
+    public void testArraysOfModelsUseEachModelsParser() throws Exception {
+        final Schema<?> kind = new IntegerSchema()._enum(Arrays.asList(0, 1));
+        final Schema<?> item = new ObjectSchema().addProperty("kind", new Schema<>().$ref("#/components/schemas/Kind"));
+        final Schema<?> list = new ObjectSchema()
+                .addProperty("items", new ArraySchema().items(new Schema<>().$ref("#/components/schemas/Item")))
+                .addProperty("kinds", new ArraySchema().items(new Schema<>().$ref("#/components/schemas/Kind")));
+        final OpenAPI openAPI = new OpenAPI().components(new Components()
+                .addSchemas("Kind", kind).addSchemas("Item", item).addSchemas("List", list));
+
+        final NimClientCodegen codegen = new NimClientCodegen();
+        codegen.setOpenAPI(openAPI);
+        final Map<String, ModelsMap> allModels = new HashMap<>();
+        for (String name : Arrays.asList("Kind", "Item", "List")) {
+            final ModelMap model = new ModelMap();
+            model.setModel(codegen.fromModel(name, openAPI.getComponents().getSchemas().get(name)));
+            final ModelsMap models = new ModelsMap();
+            models.setModels(Collections.singletonList(model));
+            models.setImports(new ArrayList<>());
+            allModels.put(name, codegen.postProcessModels(models));
+        }
+        codegen.postProcessAllModels(allModels);
+
+        for (CodegenProperty var : allModels.get("List").getModels().get(0).getModel().vars) {
+            Assert.assertEquals(var.vendorExtensions.get("x-is-array-with-custom-json"), "true", var.baseName);
+        }
     }
 }

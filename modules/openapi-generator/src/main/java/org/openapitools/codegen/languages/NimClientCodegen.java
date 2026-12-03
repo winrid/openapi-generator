@@ -188,21 +188,12 @@ public class NimClientCodegen extends DefaultCodegen implements CodegenConfig {
     public Map<String, ModelsMap> postProcessAllModels(Map<String, ModelsMap> allModels) {
         allModels = super.postProcessAllModels(allModels);
 
-        // First pass: identify all models that have fields with custom JSON names
+        // Every model has its own to(), which nim's generic to() for a seq would bypass
         Set<String> modelsWithCustomJson = new HashSet<>();
 
         for (Map.Entry<String, ModelsMap> entry : allModels.entrySet()) {
-            ModelsMap modelsMap = entry.getValue();
-            for (ModelMap mo : modelsMap.getModels()) {
-                CodegenModel cm = mo.getModel();
-
-                // Check if this model has fields with custom JSON names
-                for (CodegenProperty var : cm.vars) {
-                    if (var.vendorExtensions.containsKey("x-json-name")) {
-                        modelsWithCustomJson.add(cm.classname);
-                        break;
-                    }
-                }
+            for (ModelMap mo : entry.getValue().getModels()) {
+                modelsWithCustomJson.add(mo.getModel().classname);
             }
         }
 
